@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Face Detector</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --cyan: #00f5ff;
+      --green: #00ff88;
+      --red: #ff003c;
+      --bg: #050810;
+      --panel: rgba(0, 245, 255, 0.04);
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--cyan);
+      font-family: 'Share Tech Mono', monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Scanline overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,245,255,0.015) 2px,
+        rgba(0,245,255,0.015) 4px
+      );
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 18px;
+      z-index: 10;
+    }
+
+    header h1 {
+      font-family: 'Orbitron', sans-serif;
+      font-size: clamp(1.2rem, 3vw, 2rem);
+      font-weight: 900;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      text-shadow: 0 0 20px var(--cyan), 0 0 40px rgba(0,245,255,0.4);
+    }
+
+    header p {
+      font-size: 0.7rem;
+      letter-spacing: 0.15em;
+      color: rgba(0,245,255,0.5);
+      margin-top: 4px;
+    }
+
+    .wrapper {
+      position: relative;
+      width: min(90vw, 720px);
+    }
+
+    /* Corner decorations */
+    .corner {
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .corner-tl { top: -4px; left: -4px; border-top: 2px solid var(--cyan); border-left: 2px solid var(--cyan); }
+    .corner-tr { top: -4px; right: -4px; border-top: 2px solid var(--cyan); border-right: 2px solid var(--cyan); }
+    .corner-bl { bottom: -4px; left: -4px; border-bottom: 2px solid var(--cyan); border-left: 2px solid var(--cyan); }
+    .corner-br { bottom: -4px; right: -4px; border-bottom: 2px solid var(--cyan); border-right: 2px solid var(--cyan); }
+
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      border: 1px solid rgba(0,245,255,0.2);
+      background: #000;
+      box-shadow: 0 0 40px rgba(0,245,255,0.08), inset 0 0 60px rgba(0,0,0,0.8);
+    }
+
+    video.input_video {
+      display: none;
+    }
+
+    canvas.output_canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Loading overlay */
+    .loading {
+      position: absolute;
+      inset: 0;
+      background: rgba(5,8,16,0.92);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      transition: opacity 0.6s ease;
+      z-index: 50;
+    }
+    .loading.hidden { opacity: 0; pointer-events: none; }
+
+    .spinner {
+      width: 48px;
+      height: 48px;
+      border: 2px solid transparent;
+      border-top-color: var(--cyan);
+      border-right-color: var(--cyan);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-text {
+      font-size: 0.75rem;
+      letter-spacing: 0.3em;
+      color: var(--cyan);
+      animation: blink 1.2s step-end infinite;
+    }
+    @keyframes blink { 50% { opacity: 0.2; } }
+
+    /* Status bar */
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 12px;
+      background: var(--panel);
+      border: 1px solid rgba(0,245,255,0.15);
+      border-top: none;
+      font-size: 0.68rem;
+      letter-spacing: 0.1em;
+    }
+
+    .status-indicator {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--red);
+      box-shadow: 0 0 8px var(--red);
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+    .dot.active {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse-dot 1.5s ease-in-out infinite;
+    }
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    #face-count {
+      color: var(--green);
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.7rem;
+    }
+
+    #fps-display {
+      color: rgba(0,245,255,0.6);
+    }
+
+    /* Permission button */
+    .btn-start {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(5,8,16,0.92);
+      z-index: 60;
+      gap: 16px;
+      cursor: pointer;
+      border: none;
+      width: 100%;
+    }
+    .btn-start.hidden { display: none; }
+    .btn-start-inner {
+      border: 1px solid var(--cyan);
+      color: var(--cyan);
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.8rem;
+      letter-spacing: 0.2em;
+      padding: 14px 32px;
+      background: transparent;
+      cursor: pointer;
+      text-transform: uppercase;
+      transition: all 0.2s;
+      box-shadow: 0 0 20px rgba(0,245,255,0.1);
+    }
+    .btn-start-inner:hover {
+      background: rgba(0,245,255,0.1);
+      box-shadow: 0 0 30px rgba(0,245,255,0.3);
+    }
+    .btn-start p {
+      font-size: 0.65rem;
+      color: rgba(0,245,255,0.4);
+      letter-spacing: 0.1em;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>⬡ Face Detector</h1>
+  <p>SISTEMA DE DETECÇÃO FACIAL EM TEMPO REAL</p>
+</header>
+
+<div class="wrapper">
+  <div class="corner corner-tl"></div>
+  <div class="corner corner-tr"></div>
+  <div class="corner corner-bl"></div>
+  <div class="corner corner-br"></div>
+
+  <div class="canvas-container">
+    <video class="input_video" playsinline></video>
+    <canvas class="output_canvas" width="1280" height="720"></canvas>
+
+    <!-- Start button -->
+    <button class="btn-start" id="btn-start">
+      <div class="btn-start-inner">▶ INICIAR CÂMERA</div>
+      <p>Clique para ativar a detecção facial</p>
+    </button>
+
+    <!-- Loading -->
+    <div class="loading" id="loading">
+      <div class="spinner"></div>
+      <div class="loading-text">CARREGANDO MODELO...</div>
+    </div>
+  </div>
+
+  <div class="status-bar">
+    <div class="status-indicator">
+      <div class="dot" id="status-dot"></div>
+      <span id="status-text">INATIVO</span>
+    </div>
+    <span id="face-count">ROSTOS: 0</span>
+    <span id="fps-display">FPS: --</span>
+  </div>
+</div>
+
+<!-- MediaPipe -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+
+<script>
+  const videoEl   = document.querySelector('.input_video');
+  const canvasEl  = document.querySelector('.output_canvas');
+  const ctx       = canvasEl.getContext('2d');
+  const loadingEl = document.getElementById('loading');
+  const btnStart  = document.getElementById('btn-start');
+  const statusDot = document.getElementById('status-dot');
+  const statusTxt = document.getElementById('status-text');
+  const faceCount = document.getElementById('face-count');
+  const fpsDisp   = document.getElementById('fps-display');
+
+  let lastTime = performance.now();
+  let frameCount = 0;
+  let fps = 0;
+
+  // Draw hollow bracket-style rectangle (no fill, corner-accented)
+  function drawBracketRect(ctx, x, y, w, h, color, lineWidth, cornerLen) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 18;
+
+    const cl = cornerLen || Math.min(w, h) * 0.18;
+
+    // Top-left
+    ctx.beginPath();
+    ctx.moveTo(x + cl, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + cl);
+    ctx.stroke();
+
+    // Top-right
+    ctx.beginPath();
+    ctx.moveTo(x + w - cl, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + cl);
+    ctx.stroke();
+
+    // Bottom-left
+    ctx.beginPath();
+    ctx.moveTo(x, y + h - cl);
+    ctx.lineTo(x, y + h);
+    ctx.lineTo(x + cl, y + h);
+    ctx.stroke();
+
+    // Bottom-right
+    ctx.beginPath();
+    ctx.moveTo(x + w - cl, y + h);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x + w, y + h - cl);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function onResults(results) {
+    // Update FPS
+    frameCount++;
+    const now = performance.now();
+    if (now - lastTime >= 1000) {
+      fps = frameCount;
+      frameCount = 0;
+      lastTime = now;
+      fpsDisp.textContent = `FPS: ${fps}`;
+    }
+
+    // Draw camera frame
+    ctx.save();
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    ctx.drawImage(results.image, 0, 0, canvasEl.width, canvasEl.height);
+
+    const detections = results.detections || [];
+    faceCount.textContent = `ROSTOS: ${detections.length}`;
+
+    detections.forEach((det, i) => {
+      const bb = det.boundingBox;
+      const x  = bb.xCenter - bb.width  / 2;
+      const y  = bb.yCenter - bb.height / 2;
+
+      const px = x  * canvasEl.width;
+      const py = y  * canvasEl.height;
+      const pw = bb.width  * canvasEl.width;
+      const ph = bb.height * canvasEl.height;
+
+      // Alternating colors for multiple faces
+      const colors = ['#00f5ff', '#00ff88', '#ffcc00', '#ff66ff'];
+      const color  = colors[i % colors.length];
+
+      // Bracket corners — hollow, no fill
+      drawBracketRect(ctx, px, py, pw, ph, color, 2.5);
+
+      // Label above
+      ctx.save();
+      ctx.font = '600 11px "Share Tech Mono", monospace';
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+      ctx.fillText(`ROSTO ${String(i + 1).padStart(2,'0')}`, px + 4, py - 6);
+      ctx.restore();
+    });
+
+    ctx.restore();
+
+    // Hide loading after first frame
+    loadingEl.classList.add('hidden');
+  }
+
+  // Init MediaPipe
+  const faceDetection = new FaceDetection({
+    locateFile: (file) =>
+      `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`
+  });
+
+  faceDetection.setOptions({
+    model: 'short',
+    minDetectionConfidence: 0.5
+  });
+
+  faceDetection.onResults(onResults);
+
+  // Start camera on button click
+  btnStart.addEventListener('click', async () => {
+    btnStart.classList.add('hidden');
+    loadingEl.classList.remove('hidden');
+    statusTxt.textContent = 'INICIANDO...';
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: 1280, height: 720 }
+      });
+      videoEl.srcObject = stream;
+      videoEl.play();
+
+      const camera = new Camera(videoEl, {
+        onFrame: async () => {
+          canvasEl.width  = videoEl.videoWidth  || 1280;
+          canvasEl.height = videoEl.videoHeight || 720;
+          await faceDetection.send({ image: videoEl });
+        },
+        width: 1280,
+        height: 720
+      });
+
+      await camera.start();
+      statusDot.classList.add('active');
+      statusTxt.textContent = 'AO VIVO';
+
+    } catch (err) {
+      loadingEl.classList.add('hidden');
+      btnStart.classList.remove('hidden');
+      alert('Não foi possível acessar a câmera: ' + err.message);
+    }
+  });
+</script>
+</body>
+        </html>
